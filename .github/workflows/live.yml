@@ -1,0 +1,47 @@
+name: Euro Star Live
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: eurostar-pages
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refresh official playlist
+        shell: python
+        run: |
+          import urllib.request as u, urllib.parse as p, re, pathlib
+          def get(url):
+              r=u.urlopen(u.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.eurostartv.com.tr/'}),timeout=25)
+              return r.url,r.read().decode()
+          _,html=get('https://www.eurostartv.com.tr/canli-izle')
+          url=re.search(r"var liveUrl = '([^']+)'",html)[1]
+          base,master=get(url)
+          assert master.startswith('#EXTM3U')
+          lines=[p.urljoin(base,x) if x and not x.startswith('#') else x for x in master.splitlines()]
+          variant=next(x for x in lines if x.startswith('https://'))
+          vb,media=get(variant)
+          assert '#EXTINF:' in media
+          seg=p.urljoin(vb,[x for x in media.splitlines() if x and not x.startswith('#')][-1])
+          with u.urlopen(seg,timeout=25) as r:
+              assert len(r.read(1024))==1024
+          d=pathlib.Path('public');d.mkdir(exist_ok=True)
+          (d/'index.m3u8').write_text('\n'.join(lines)+'\n')
+          (d/'index.html').write_text('<meta charset="utf-8"><title>Euro Star</title><h1>Euro Star</h1><a href="index.m3u8">M3U8</a>')
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4
