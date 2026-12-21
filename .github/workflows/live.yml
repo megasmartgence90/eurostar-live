@@ -38,6 +38,33 @@ jobs:
           d=pathlib.Path('public');d.mkdir(exist_ok=True)
           (d/'index.m3u8').write_text('\n'.join(lines)+'\n')
           (d/'index.html').write_text('<meta charset="utf-8"><title>Euro Star</title><h1>Euro Star</h1><a href="index.m3u8">M3U8</a>')
+      - name: Refresh NOW ERCdn source
+        shell: python
+        run: |
+          import urllib.request as u, urllib.parse as p, re, pathlib, html
+          source='https://www.nowtv.com.tr/canli-yayin'
+          def get(url):
+              req=u.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':source})
+              with u.urlopen(req,timeout=25) as r: return r.url,r.read().decode()
+          _,page=get(source)
+          match=re.search(r"daiUrl\s*:\s*'([^']+)'",page)
+          if not match: raise RuntimeError('NOW ERCdn source missing')
+          url=html.unescape(match[1])
+          assert p.urlsplit(url).hostname=='nowtv-live-ad.ercdn.net'
+          assert p.urlsplit(url).path=='/nowtv/playlist.m3u8'
+          base,master=get(url)
+          assert p.urlsplit(base).hostname=='nowtv-live-ad.ercdn.net'
+          assert master.startswith('#EXTM3U')
+          lines=[p.urljoin(base,x) if x and not x.startswith('#') else x for x in master.splitlines()]
+          variants=[x for x in lines if x.startswith('https://')]
+          assert variants and all(p.urlsplit(x).hostname=='nowtv-live-ad.ercdn.net' for x in variants)
+          vb,media=get(variants[0])
+          assert '#EXTINF:' in media
+          seg=p.urljoin(vb,[x for x in media.splitlines() if x and not x.startswith('#')][-1])
+          with u.urlopen(u.Request(seg,headers={'User-Agent':'Mozilla/5.0','Referer':source}),timeout=25) as r:
+              assert len(r.read(1024))==1024
+          d=pathlib.Path('public/now');d.mkdir(parents=True,exist_ok=True)
+          (d/'index.m3u8').write_text('\n'.join(lines)+'\n')
       - uses: actions/configure-pages@v5
         with:
           enablement: true
